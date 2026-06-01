@@ -368,39 +368,97 @@ DV), pero corregí el número en EDA_findings.md. Lección: hasta el
 tooling de exploración hay que testearlo; me salvó tener tests.
 
 
---- Estado actual ---
+--- Detalles de implementación que vale la pena dejar anotados ---
 
-Cerrado: entendimiento del problema + EDA (con corrección del RUT) +
-verificación de integridad + catálogo de errores + marco de
-tratamiento (A/B) + decisiones + scaffold + modelo Prisma +
-normalización en TS con tests (62 verdes).
-Cerrado además: TODAS las decisiones de criterio de tratamiento
-(incluida la frontera de "nombre válido").
-Siguiente: diseño del modelo de datos (Prisma, con flags de calidad)
-y de los dos endpoints, e implementación de la normalización EN
-TYPESCRIPT.
+- Validación en dos capas: el DTO (class-validator) valida FORMA
+  (tipos, presencia de name, largos máximos); la validación SEMÁNTICA
+  (email/teléfono/RUT realmente válidos) la hace el normalizador en el
+  service. Una sola fuente de verdad para lo semántico, y está testeada.
+- identityKey se PERSISTE como columna única. Es derivado (email o
+  teléfono), pero guardarlo deja que la BD garantice la no-duplicación
+  con un único índice, y hace el upsert trivial. Es una
+  denormalización consciente.
+- Merge sólo COMPLETA campos faltantes; nunca pisa un dato existente.
+  Decisión conservadora: ante la duda, no destruyo información ya
+  guardada. (Una política de "preferir el mejor valor" sería más lista
+  pero también más riesgosa; la dejé fuera de alcance.)
+- Búsqueda: los filtros exactos (email/teléfono/dni) se normalizan
+  igual que al guardar, para que buscar "9 1234 9001" o un email en
+  mayúsculas encuentre el registro. La búsqueda por texto (q) usa LIKE
+  (en SQLite es case-insensitive para ASCII). Hay un tope de 100
+  resultados: NO es paginación (que el enunciado no pide), es un techo
+  de seguridad para no devolver la tabla entera.
+- Cuentas de prueba (isTest) se excluyen de la búsqueda salvo que se
+  pida includeTest=true.
+
+
+--- Cómo correr ---
+
+  npm install
+  npx prisma migrate dev        # crea la BD SQLite y aplica el schema
+  npm run db:seed               # ingesta del CSV (271 filas -> 229)
+  npm run start:dev             # API en http://localhost:3000
+
+  npm test                      # tests unitarios (normalización)
+  npm run test:e2e              # tests e2e (endpoints, BD aislada)
+  npm run lint                  # eslint + prettier
+
+Ejemplos:
+  # Crear (normaliza y deduplica)
+  curl -X POST localhost:3000/customers -H "Content-Type: application/json" \
+    -d '{"name":"andrea vega","email":"Andrea.Vega@gmail.com","phone":"9 1235 4001"}'
+  # Buscar
+  curl "localhost:3000/customers?q=vega"
+  curl "localhost:3000/customers?email=ANDREA.VEGA@GMAIL.COM"
+
+
+--- Estado final ---
+
+Entregable terminado: scaffold + modelo Prisma con flags de calidad +
+normalización en TS + endpoints crear/buscar (con dedup/merge) + seed
+de ingesta + tests (62 unit + 10 e2e) + lint/build verdes. Todas las
+decisiones de criterio quedaron documentadas arriba.
+
+Lo que NO hice (a propósito, ver enunciado "lo que NO esperamos"): UI,
+autenticación, paginación y rate limiting. No vi razón para sumarlos en
+este alcance.
 
 
 ================================================================
-APÉNDICE (se completa al final) — Herramientas y uso de IA
+APÉNDICE — Herramientas y uso de IA
 ================================================================
 
-Herramientas usadas (se irá actualizando):
-- Python 3 + pandas: laboratorio de EDA sobre el CSV. NO forma
-  parte del entregable; lo usé SOLO para inspeccionar la data en la
-  fase de exploración. Toda la lógica de normalización/validación se
-  implementa en TypeScript. Python no toca la solución.
-- pdfplumber / pypdf: para leer el enunciado (PDF) y para la
-  verificación de integridad del archivo.
-- (Stack del entregable, por venir): Node, TypeScript, NestJS,
-  Prisma, SQLite.
+Herramientas y librerías (qué y por qué):
+- Node 24 + TypeScript strict + NestJS 11: stack pedido. strict
+  activado, sin 'any', named exports.
+- Prisma 6 + SQLite: ORM y BD pedidos. Fijé la v6 y no la v7 por la
+  fricción del cliente ESM-only con NestJS (justificado arriba).
+- class-validator / class-transformer: validación de forma de los DTOs.
+- csv-parse: parseo robusto del CSV en el seed (vs. split a mano).
+- Vitest + unplugin-swc (@swc/core): tests rápidos con soporte de
+  decoradores para la DI de Nest. Supertest para los e2e HTTP.
+- tsx: ejecutar el seed en TS sin paso de build.
+- ESLint 9 (flat config) + Prettier: calidad y formato consistentes.
+- Editor: VS Code. Inspección de la BD: Prisma + consultas node
+  puntuales (no usé GUI; con 229 filas no hacía falta).
+- Herramientas de EDA (no son entregable): Python 3 + pandas para
+  explorar el CSV, pdfplumber/pypdf para leer el enunciado y verificar
+  integridad del PDF. Toda la lógica de la solución está en TS.
 
-Uso de IA (honesto, se irá actualizando):
-- Usé Claude (Claude Code) como asistente durante todo el proceso.
-  Para qué: acelerar el EDA (escribir los scripts de inspección de
-  pandas), ordenar hallazgos, y como interlocutor para discutir las
-  decisiones de criterio. El criterio y las decisiones finales las
-  tomo yo; la IA propone y ejecuta tareas mecánicas, yo valido y
-  decido. Cuando me adelanté con el prototipo en Python, fui yo
-  quien decidió descartarlo y rehacer el trabajo en orden.
-- (Se completará con el detalle del uso durante la implementación.)
+Uso de IA (honesto):
+- Usé Claude (Claude Code) de forma intensiva, como par de trabajo.
+- Para qué sirvió: escribir los scripts de EDA en Python, redactar el
+  catálogo de errores, proponer la arquitectura de normalización,
+  generar buena parte del código TS y los tests, y como interlocutor
+  para discutir trade-offs (Prisma 6 vs 7, validar DV o no, dedup,
+  etc.).
+- Cómo trabajé con ella: yo dirigí. Definí el método (entender ->
+  EDA -> decisiones -> implementar), tomé cada decisión de criterio
+  (validar formato de RUT y no DV; dedup por email; autocorregir typos
+  con flag; marcar en vez de perder en la ingesta; etc.) y revisé el
+  output. La IA aceleró lo mecánico; el criterio es mío.
+- Un ejemplo concreto de que reviso y no acepto a ciegas: testeando el
+  validador de RUT detecté un bug en el script de EDA (Python) que la
+  propia IA había escrito, y eso obligó a corregir un número del EDA.
+- También me adelanté una vez (un prototipo de normalización en Python)
+  y decidí descartarlo para rehacerlo ordenado y en el stack correcto.
