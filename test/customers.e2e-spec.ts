@@ -35,7 +35,12 @@ describe('Customers (e2e)', () => {
     it('crea un cliente normalizando todos los campos', async () => {
       const res = await request(app.getHttpServer())
         .post('/customers')
-        .send({ name: 'andrea vega', email: 'Andrea.Vega@gmail.com', phone: '9 1235 4001', dni: '18555888-8' })
+        .send({
+          name: 'andrea vega',
+          email: 'Andrea.Vega@gmail.com',
+          phone: '9 1235 4001',
+          dni: '18555888-8',
+        })
         .expect(201);
 
       expect(res.body).toMatchObject({
@@ -128,7 +133,10 @@ describe('Customers (e2e)', () => {
     });
 
     it('incluye cuentas de prueba con includeTest=true', async () => {
-      const res = await request(app.getHttpServer()).get('/customers').query({ includeTest: 'true' }).expect(200);
+      const res = await request(app.getHttpServer())
+        .get('/customers')
+        .query({ includeTest: 'true' })
+        .expect(200);
       expect(res.body.some((c: { isTest: boolean }) => c.isTest === true)).toBe(true);
     });
   });

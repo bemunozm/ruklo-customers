@@ -19,17 +19,15 @@ describe('normalizePhone', () => {
     expect(r.isForeign).toBe(false);
   });
 
-  it.each([
-    ['+1 555 234 9505'],
-    ['+34 612 345 678'],
-    ['+39 06 555 9507'],
-    ['+81 90 1234 5678'],
-  ])('conserva y marca el número extranjero %s', (input) => {
-    const r = normalizePhone(input);
-    expect(r.isValid).toBe(true);
-    expect(r.isForeign).toBe(true);
-    expect(r.value?.startsWith('+')).toBe(true);
-  });
+  it.each([['+1 555 234 9505'], ['+34 612 345 678'], ['+39 06 555 9507'], ['+81 90 1234 5678']])(
+    'conserva y marca el número extranjero %s',
+    (input) => {
+      const r = normalizePhone(input);
+      expect(r.isValid).toBe(true);
+      expect(r.isForeign).toBe(true);
+      expect(r.value?.startsWith('+')).toBe(true);
+    },
+  );
 
   it.each([['no tengo'], ['sin numero'], ['N/A'], ['---'], ['0'], ['123']])(
     'descarta la basura "%s"',

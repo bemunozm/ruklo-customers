@@ -34,7 +34,16 @@ async function main(): Promise<void> {
   // Idempotente: re-ejecutar el seed deja la BD en el mismo estado.
   await prisma.customer.deleteMany();
 
-  const summary = { total: rows.length, created: 0, merged: 0, needsReview: 0, isTest: 0, foreignPhone: 0, emailAutocorrected: 0, noIdentityFallback: 0 };
+  const summary = {
+    total: rows.length,
+    created: 0,
+    merged: 0,
+    needsReview: 0,
+    isTest: 0,
+    foreignPhone: 0,
+    emailAutocorrected: 0,
+    noIdentityFallback: 0,
+  };
 
   for (let i = 0; i < rows.length; i++) {
     const normalized = normalizeCustomer(rows[i]);

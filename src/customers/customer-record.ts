@@ -7,7 +7,10 @@ import type { NormalizedCustomer } from './normalization';
  * la lógica de qué se guarda y cómo se mergea.
  */
 
-export function toCreateData(normalized: NormalizedCustomer, identityKey: string): Prisma.CustomerCreateInput {
+export function toCreateData(
+  normalized: NormalizedCustomer,
+  identityKey: string,
+): Prisma.CustomerCreateInput {
   return {
     name: normalized.name,
     email: normalized.email,

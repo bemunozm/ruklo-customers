@@ -32,9 +32,7 @@ function toTitleCase(value: string): string {
   return value
     .toLowerCase()
     .split(' ')
-    .map((word, index) =>
-      index > 0 && PARTICLES.has(word) ? word : capitalizeFirst(word),
-    )
+    .map((word, index) => (index > 0 && PARTICLES.has(word) ? word : capitalizeFirst(word)))
     .join(' ');
 }
 

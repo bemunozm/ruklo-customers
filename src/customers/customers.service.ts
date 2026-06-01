@@ -53,8 +53,11 @@ export class CustomersService {
   }
 
   private async upsertByIdentity(normalized: NormalizedCustomer): Promise<Customer> {
-    // identityKey no es null: assertAcceptable ya descartó el caso noIdentity.
-    const identityKey = normalized.identityKey!;
+    const { identityKey } = normalized;
+    // Guardia defensiva: assertAcceptable ya descartó el caso noIdentity.
+    if (identityKey === null) {
+      throw new BadRequestException('se requiere al menos un email o teléfono válido');
+    }
     const existing = await this.prisma.customer.findUnique({ where: { identityKey } });
 
     if (!existing) {
@@ -73,7 +76,8 @@ export class CustomersService {
 
     // Los filtros exactos se normalizan igual que al guardar, para que buscar
     // "9 1234 9001" o un email en mayúsculas encuentre el registro guardado.
-    if (query.email) filters.push({ email: normalizeEmail(query.email).value ?? query.email.trim().toLowerCase() });
+    if (query.email)
+      filters.push({ email: normalizeEmail(query.email).value ?? query.email.trim().toLowerCase() });
     if (query.phone) filters.push({ phone: normalizePhone(query.phone).value ?? query.phone.trim() });
     if (query.dni) filters.push({ dni: normalizeRut(query.dni).value ?? query.dni.trim() });
 
