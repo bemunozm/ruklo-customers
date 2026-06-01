@@ -3,7 +3,7 @@
 API mínima (NestJS + Prisma + SQLite) para crear y buscar clientes de un
 sistema de fidelización, normalizando e deduplicando data de producción.
 
-> El razonamiento, las decisiones de criterio y el EDA están en **`notes.txt`**
+> El razonamiento, las decisiones de criterio y el EDA están en **`notes.pdf`**
 > (cuaderno cronológico) y en `EDA_findings.md`. Este README es solo el arranque.
 
 ## Quickstart
