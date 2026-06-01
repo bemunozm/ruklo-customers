@@ -1,0 +1,355 @@
+================================================================
+notes.txt — Prueba técnica Ruklo / Servicio de clientes
+Autor: Benjamín Muñoz
+Formato: cuaderno cronológico. Está desordenado a propósito. Voy
+escribiendo a medida que avanzo: qué hice, qué decidí, dónde dudé,
+qué descarté, qué no esperaba.
+================================================================
+
+
+================================================================
+DÍA 1 — 2026-06-01
+================================================================
+
+--- Primer minuto: leer el enunciado y fijar el foco ---
+
+Lo primero que hice fue leer el enunciado completo antes de tocar
+nada. Lo que me quedó claro:
+
+- Ruklo hace tarjetas de fidelización digitales (Apple/Google
+  Wallet). El comercio configura beneficios y el cliente los
+  desbloquea por visitas o recargas. Frase que subrayé: "nos
+  importa que la data de los clientes sea consistente".
+- Lo que evalúan es CRITERIO, no cantidad de código. Textual:
+  "evaluamos tu criterio: cómo modelas el problema". Eso cambia
+  cómo encaro esto: no es un CRUD a toda velocidad, es modelar bien
+  un problema de data sucia y dejar registrado el porqué de cada
+  decisión.
+- Entregables: endpoint crear cliente, endpoint buscar cliente, y
+  este notes.txt. Stack obligatorio: Node + TS + NestJS + Prisma +
+  SQLite. Puedo sumar librerías si las justifico aquí.
+- Lo que NO esperan: UI, auth, paginación, rate limiting, ni manejo
+  perfecto de TODOS los edge cases del CSV. Eso último me da
+  permiso para priorizar: ataco los casos que importan y dejo
+  documentados los que decido no cubrir.
+
+Conclusión temprana (es interpretación mía, asumo el riesgo): la
+gracia del ejercicio está en NORMALIZACIÓN e IDENTIDAD/DEDUP de
+clientes, y en documentar el razonamiento. El CRUD es lo de menos.
+
+
+--- Decisión de método: entender la data ANTES de diseñar ---
+
+No quise saltar a escribir el schema de Prisma sin antes mirar la
+data real. Decisión: hago un EDA (análisis exploratorio) primero.
+La forma del modelo de datos y las reglas de validación deberían
+salir de lo que la data efectivamente es, no de lo que yo asumo
+que es.
+
+Herramienta para el EDA: Python + pandas. Aclaración importante:
+NO es parte del entregable (el entregable es Node/TS). Lo uso como
+"laboratorio" para inspeccionar el CSV rápido, porque para EDA
+pandas es más ágil que escribir scripts en TS. Toda regla que
+descubra aquí la voy a reimplementar en TypeScript en el servicio.
+
+
+--- Paso previo que no esperaba hacer: verificar integridad de los archivos ---
+
+Antes de confiar en el contenido del PDF y del CSV, verifiqué que
+no tuvieran caracteres ocultos ni "instrucciones" embebidas (estoy
+trabajando apoyado en IA y no quiero que un texto escondido en el
+archivo contamine el análisis). Puede sonar paranoico, pero es
+barato y es buena práctica al procesar archivos de terceros.
+
+Qué revisé y resultado:
+- CSV: sin caracteres invisibles (zero-width, bidi/RLO), sin
+  caracteres de control, sin frases tipo inyección. Limpio.
+- PDF: sin JavaScript embebido, sin /OpenAction ni /Launch, sin
+  archivos embebidos, sin texto invisible (todo el texto está en
+  modo de render normal), una sola anotación que es el link
+  legítimo al Drive, metadata limpia (generado con ReportLab,
+  Author: Ruklo), sin updates incrementales ni contenido tras el
+  %%EOF, sin cifrado. Limpio.
+- Único "ruido": un ZERO WIDTH JOINER y un codepoint sin asignar,
+  ambos parte de los emojis decorativos de los títulos (se
+  extraen raro porque la fuente de emoji trae un mapa ToUnicode
+  incompleto). Inofensivo.
+
+Conclusión: ambos archivos son seguros. Lo que reporto en el EDA
+viene 100% de la data real.
+
+
+--- EDA: hallazgos ---
+
+CSV: 271 filas de datos + cabecera. Columnas: name, email, phone,
+dni.
+
+1) ENCODING. Primer susto: en la consola veía "Mu�oz", parecía
+   data corrupta. Lo verifiqué a nivel de bytes y NO lo está: el
+   archivo es UTF-8 válido ("Muñoz" = U+00F1 bien codificado). El
+   "�" era artefacto de render de la consola de Windows (cp1252),
+   no del archivo. Lección: no diagnosticar encoding por lo que
+   "se ve" en una terminal; mirar los bytes.
+
+2) FALTANTES.
+   - dni: 107 vacíos (~40%).  <- esto es grande
+   - email: 20 vacíos (~7%).
+   - phone: 3 vacíos (~1%).
+   - name: 0 vacíos.
+   Implicancia directa: el dni NO puede ser obligatorio ni la clave
+   de identidad. Si falta en 40% de la base, no me sirve como
+   identificador.
+
+3) DUPLICADOS / IDENTIDAD (el hallazgo central).
+   - 2 filas idénticas exactas.
+   - 33 emails (en minúscula) aparecen en más de una fila → 75
+     filas involucradas. Mirando los grupos, son la MISMA persona
+     cargada varias veces: mismo email y mismo teléfono, pero con
+     el nombre en distinto casing / con o sin acento, y típicamente
+     una fila "buena" (con dni, Title Case) y otra "sucia" (sin
+     dni, en minúsculas, teléfono en otro formato).
+     Ejemplo real:
+        Andrea Vega | +56912354001 | 18555888-8
+        andrea vega | +56912354001 | (sin dni)
+   - Esto confirma que el email normalizado (trim + minúsculas) es
+     la clave de identidad natural, y el teléfono normalizado lo
+     refuerza.
+
+4) CALIDAD POR CAMPO.
+   - name: casing inconsistente (mayúsculas/minúsculas), variantes
+     con/sin acento, y CONTAMINACIÓN: hay filas donde "name" trae
+     un email (PEPE@gmail.com), un RUT (12.345.678-9) o una fecha
+     (01/01/1985, 1990), o basura (-, ???, xx).
+   - email: ~13 claramente malformados (sin @, sin TLD, @@, @ al
+     inicio/final, placeholders como x@x o ___). 18 con mayúsculas.
+     Typos de dominio: gmail.con, gnail.com, gamil.com, gmial.com,
+     hotnail.com, etc. Y dominios de test: empresa.test.
+   - phone: el patrón dominante es +56912345XXX (Chile, E.164). Pero
+     aparece el mismo número en 10+ formatos (espacios, guiones,
+     paréntesis, sin +56, sin el 9). Hay números EXTRANJEROS (+1,
+     +34, +39, +44, +49, +81). Y basura ("no tengo", "sin numero",
+     "N/A", "---", "0", "123").
+   - dni (RUT chileno): formato uniforme XXXXXXXX-DV. PERO solo 14
+     de 164 tienen dígito verificador válido (~9%). El 91% tiene DV
+     incorrecto. Conclusión: los RUT son sintéticos/secuenciales con
+     DV aleatorio. Esto es una decisión de criterio importante (ver
+     abajo): si valido el DV estrictamente, rechazo casi toda la
+     base.
+
+5) BLOQUES DE DATA DE PRUEBA detectados:
+   - filas ~189-198: bloque de "nombres basura" (RUTs/fechas/
+     símbolos metidos en name).
+   - filas 224-228: cuentas de test (admin/test/qa/demo/soporte
+     @empresa.test).
+   - filas 246-248: emails placeholder (a@a.a, x@x, ____).
+
+(El detalle completo del EDA lo dejé también en EDA_findings.md.)
+
+
+--- Decisiones de criterio (PRELIMINARES — todavía en discusión) ---
+
+Estoy fijando esto con calma, porque es justo lo que evalúan. Hasta
+ahora me inclino por:
+
+- RUT: validar FORMATO, no el dígito verificador. Razón: es data de
+  producción imperfecta y validar DV rechazaría el 91%. Guardaría
+  un flag (rut válido sí/no) sin bloquear la creación. Así no pierdo
+  registros pero no miento sobre la calidad del dato.
+- Identidad/dedup: en el endpoint de crear, hacer UPSERT + merge por
+  email normalizado (con teléfono como respaldo) en vez de insertar
+  ciego. Si el email ya existe, completo los campos que faltaban
+  (ej: rellenar el dni que la fila vieja no tenía) en lugar de
+  duplicar. Esto ataca el problema real de Ruklo (consistencia).
+- email: trim + minúsculas + validación estructural. Pendiente de
+  decidir si autocorrijo typos de dominio conocidos (gmail.con ->
+  gmail.com) o no.
+- phone: normalizar a E.164 respetando el país real; los extranjeros
+  los marco, no los rechazo (esto último lo tengo que confirmar).
+
+PENDIENTES de decidir bien:
+- Qué hago con teléfonos extranjeros.
+- Qué hago con nombres que NO son nombres (basura/contaminados):
+  ¿rechazo al crear, o acepto y marco para revisión?
+
+
+--- Algo que hice y luego descarté (honestidad) ---
+
+Llegué a escribir un prototipo de normalización + dedup en Python
+para validar las reglas contra la data real (me dio un primer número
+de ~229 clientes únicos tras el merge, y me sirvió para cazar un bug
+en la heurística de "qué nombre conservo al fusionar"). PERO decidí
+DESCARTARLO. Dos razones:
+  1) Me adelanté: estaba ejecutando reglas antes de haber cerrado
+     bien las decisiones de criterio. El orden correcto es decidir
+     primero, implementar después.
+  2) No es el stack del entregable y no quiero arrastrar lógica
+     "borrador" hacia el servicio. Prefiero reimplementar la
+     normalización limpia, directamente en TypeScript, una vez que
+     las decisiones estén fijas.
+Lo que SÍ conservo de ese ejercicio es el aprendizaje sobre la data
+(los números del EDA y los edge cases que encontré).
+
+
+--- Entender los errores como data de PRODUCCIÓN: marco de tratamiento ---
+
+Como el CSV es data de producción (no un dataset de juguete), antes
+de decidir armé un catálogo exhaustivo de TODOS los tipos de error
+por campo, con frecuencia y ejemplos. La idea: no parchar caso a
+caso, sino entender los patrones para construir una solución que los
+prevenga y normalice de raíz.
+
+Decisión de método que considero importante: hay que separar DOS
+CONTEXTOS de tratamiento, porque la decisión correcta cambia según
+el contexto:
+
+  (A) Endpoint de CREAR (input nuevo que entra por la API):
+      acá puedo ser estricto y RECHAZAR en la puerta lo que no es
+      válido. El objetivo es no dejar entrar basura nueva.
+
+  (B) Ingesta de la data LEGACY del CSV (lo que YA está en
+      producción): acá NO puedo "rechazar" — el dato ya existe.
+      La estrategia es normalizar lo recuperable y MARCAR lo dudoso
+      sin perder el registro.
+
+Esta distinción tiene una consecuencia de diseño: el modelo
+probablemente necesita CAMPOS DE CALIDAD (flags) además de los 4
+campos crudos, para poder "marcar sin perder" en el contexto B
+(ej: dni_valid, needs_review, is_test, foreign_phone).
+
+El vocabulario de tratamiento que estoy usando para cada error:
+  - Normalizar  : transformación determinística sin cambiar
+                  significado (trim, lowercase, E.164, RUT canónico).
+  - Autocorregir: inferir intención del usuario (typo -> valor
+                  "correcto"). Más riesgoso, requiere justificación.
+  - Validar->Rechazar : en API, devolver error y no crear.
+  - Validar->Marcar   : aceptar pero guardar flag de calidad.
+  - Anular campo      : poner el campo en null pero conservar el
+                  registro (cuando el valor es irrecuperable).
+
+(El catálogo completo de errores por campo, con conteos, está en el
+historial del EDA; las tablas de tratamiento las fui cerrando campo
+por campo con las decisiones de criterio.)
+
+
+--- Regla de implementación que me fijé ---
+
+El EDA lo hice en Python/pandas porque para inspeccionar es más ágil.
+PERO de aquí en adelante TODA solución de normalización,
+autocorrección y validación se implementa en TypeScript (el stack
+del entregable). Python NO vuelve a tocar la lógica de la solución;
+queda únicamente como la herramienta con que exploré la data. No
+quiero arrastrar lógica "de laboratorio" en un lenguaje distinto al
+del servicio.
+
+
+--- DECISIONES CERRADAS (tratamiento por error) ---
+
+Tras revisar el catálogo campo por campo, dejo fijado lo siguiente.
+Donde aplica, distingo contexto (A) API crear / (B) ingesta CSV.
+
+NAME
+  - trim + colapsar espacios: Normalizar (A y B).
+  - casing (mayúsc/minúsc) -> Title Case preservando acentos y
+    partículas ("de", "la"): Normalizar (A y B).
+  - "no-nombre" (email/RUT/fecha en el campo, o sin letras):
+      (A) Validar->Rechazar.
+      (B) Marcar needs_review (no se pierde el registro). Ojo: varios
+          se recuperan solos vía dedup (ej. PEPE@gmail.com se fusiona
+          con "Pepe Carvajal"); needs_review queda solo si tras el
+          merge el nombre sigue siendo basura.
+    (Regla de frontera de "nombre válido": ver más abajo.)
+
+EMAIL
+  - trim + lowercase: Normalizar (A y B).
+  - typo de dominio conocido (gmail.con, gnail.com, gamil.com,
+    gmial.com, gmaill.com, hotnail.com, hotmial.com, yaho.com):
+    AUTOCORREGIR + marcar flag email_autocorrected. Mapa cerrado de
+    typos inequívocos; NUNCA toco TLDs válidos (.cl, .es, etc.).
+    Razón del flag: trazabilidad — si me equivoco, queda auditado.
+  - estructuralmente inválido (sin @, @@, sin TLD, placeholder
+    x@x/____): (A) Rechazar. (B) Anular campo (email=null) + marcar
+    needs_review; la identidad cae al teléfono.
+  - dominio de test (empresa.test): Ingerir + marcar is_test; se
+    excluye de las búsquedas por defecto (filtrable si se pide).
+  - vacío: email es opcional -> null.
+
+PHONE
+  - CL en cualquier formato (espacios/guiones/paréntesis/sin +/sin
+    el 9): Normalizar a E.164 +569XXXXXXXX (A y B).
+  - extranjero (+1, +34, +39, +44, +49, +81...): Aceptar + marcar
+    foreign_phone (normalizado a E.164 respetando el país). No los
+    descarto: pueden ser clientes válidos.
+  - basura (texto / muy corto): (A) Rechazar. (B) Anular campo +
+    marcar needs_review.
+  - vacío: opcional -> null.
+
+DNI (RUT)
+  - formato correcto: Normalizar a canónico XXXXXXXX-DV (quitar
+    puntos, K mayúscula).
+  - dígito verificador: se CALCULA y se guarda dni_valid (true/false)
+    pero NO bloquea. Razón: el 91% de la base tiene DV inválido
+    (RUTs sintéticos); validar estricto botaría casi todo.
+  - vacío: opcional -> null.
+
+MODELO DE CALIDAD
+  - Los flags (dni_valid, needs_review, is_test, foreign_phone,
+    email_autocorrected) se modelan como COLUMNAS en el modelo
+    Customer (Prisma/SQLite), no como JSON. Razón: consultables y
+    filtrables en SQL, y hacen explícito el criterio de calidad.
+  - Esto significa que el modelo NO son solo los 4 campos crudos:
+    es {name, email, phone, dni} + flags de calidad + (id, fechas).
+
+IDENTIDAD / DEDUP (cross-cutting)
+  - Clave de identidad = email normalizado; fallback a teléfono
+    normalizado cuando no hay email.
+  - Crear hace UPSERT + merge: si la identidad ya existe, completo
+    campos faltantes y prefiero el "mejor" valor (nombre con
+    acentos/Title Case, dni con DV válido) en vez de duplicar.
+
+
+--- Frontera de "nombre válido" (CERRADO) ---
+
+Regla fijada: un valor NO es nombre si -> contiene '@', o matchea
+patrón de RUT, o matchea patrón de fecha, o tiene menos de 2 letras.
+Todo lo demás se acepta. Casos límite como "xx" se cuelan y lo asumo
+a propósito: el enunciado dice que no esperan manejo perfecto de
+todos los edge cases, así que no sobre-ingenierizo un detector de
+"nombres falsos" — sería gastar esfuerzo donde no aporta. Decisión
+consciente, no descuido.
+
+
+--- Estado actual ---
+
+Cerrado: entendimiento del problema + EDA + verificación de
+integridad de archivos + catálogo de errores + marco de tratamiento
+(contextos A/B) + decisiones de tratamiento por error.
+Cerrado además: TODAS las decisiones de criterio de tratamiento
+(incluida la frontera de "nombre válido").
+Siguiente: diseño del modelo de datos (Prisma, con flags de calidad)
+y de los dos endpoints, e implementación de la normalización EN
+TYPESCRIPT.
+
+
+================================================================
+APÉNDICE (se completa al final) — Herramientas y uso de IA
+================================================================
+
+Herramientas usadas (se irá actualizando):
+- Python 3 + pandas: laboratorio de EDA sobre el CSV. NO forma
+  parte del entregable; lo usé SOLO para inspeccionar la data en la
+  fase de exploración. Toda la lógica de normalización/validación se
+  implementa en TypeScript. Python no toca la solución.
+- pdfplumber / pypdf: para leer el enunciado (PDF) y para la
+  verificación de integridad del archivo.
+- (Stack del entregable, por venir): Node, TypeScript, NestJS,
+  Prisma, SQLite.
+
+Uso de IA (honesto, se irá actualizando):
+- Usé Claude (Claude Code) como asistente durante todo el proceso.
+  Para qué: acelerar el EDA (escribir los scripts de inspección de
+  pandas), ordenar hallazgos, y como interlocutor para discutir las
+  decisiones de criterio. El criterio y las decisiones finales las
+  tomo yo; la IA propone y ejecuta tareas mecánicas, yo valido y
+  decido. Cuando me adelanté con el prototipo en Python, fui yo
+  quien decidió descartarlo y rehacer el trabajo en orden.
+- (Se completará con el detalle del uso durante la implementación.)

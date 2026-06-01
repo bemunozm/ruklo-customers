@@ -1,0 +1,48 @@
+// Prisma 6 (cliente CommonJS, compatible con NestJS). Ver notes.txt para por
+// qué se fijó la v6 en lugar de la v7.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Un cliente del sistema de fidelización.
+/// Guarda los 4 campos crudos normalizados + flags de calidad que permiten
+/// conservar data de producción imperfecta sin perderla (ver contexto B en notes).
+model Customer {
+  id    Int     @id @default(autoincrement())
+  name  String
+  email String?
+  phone String?
+  dni   String?
+
+  /// Clave de identidad para deduplicar: email normalizado, o teléfono
+  /// normalizado cuando no hay email. Única -> la BD garantiza no duplicar.
+  identityKey String @unique
+
+  /// null = sin dni; true/false = dígito verificador correcto o no (no bloquea).
+  dniValid Boolean?
+
+  /// Registro con algún campo irrecuperable que un humano debería revisar.
+  needsReview Boolean @default(false)
+
+  /// Cuenta de prueba (dominio empresa.test). Se excluye de búsquedas por defecto.
+  isTest Boolean @default(false)
+
+  /// Teléfono válido pero de país distinto a Chile.
+  foreignPhone Boolean @default(false)
+
+  /// Se autocorrigió un typo de dominio del email (gmail.con -> gmail.com).
+  emailAutocorrected Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([phone])
+  @@index([name])
+}
