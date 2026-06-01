@@ -318,11 +318,62 @@ todos los edge cases, así que no sobre-ingenierizo un detector de
 consciente, no descuido.
 
 
+================================================================
+DÍA 1 (cont.) — Implementación
+================================================================
+
+--- Decisiones de stack/versiones (justificación) ---
+
+- NestJS 11 + TypeScript strict + Prisma + SQLite: el stack pedido.
+- PRISMA 6 (6.19.3), NO Prisma 7. Aunque la 7 es la última, exige
+  driver adapter obligatorio (@prisma/adapter-better-sqlite3),
+  generador con cliente ESM-only y prisma.config.ts. El cliente
+  ESM-only choca con NestJS (que compila a CommonJS por convención)
+  y agrega fricción/fragilidad sin beneficio funcional para un
+  SQLite de este alcance. Elegí la última 6.x: reciente, estable,
+  segura y battle-tested con Nest. Criterio: la herramienta
+  correcta, no la más nueva por moda.
+- Vitest + Supertest para tests (mi estándar; más rápido que Jest y
+  con buena integración Nest vía unplugin-swc para los decoradores).
+- csv-parse para el seed: parsear CSV de "producción" a mano
+  (comillas/escapes) es pedir errores; mejor una librería probada.
+
+Arquitectura de la normalización (SOLID):
+- Una función pura por campo (name/email/phone/rut). Cada una
+  devuelve el valor canónico + señales de calidad. NINGUNA decide
+  aceptar o rechazar.
+- La POLÍTICA (rechazar en API vs marcar en ingesta) vive en el
+  service/seed, no en los normalizadores. Así separo mecanismo de
+  política (SRP) y reuso la misma normalización en ambos contextos.
+- La identidad para deduplicar la calcula el agregador
+  (normalizeCustomer): email normalizado, o teléfono si no hay email.
+
+
+--- Algo que NO esperaba: un bug en MI propio EDA (RUT) ---
+
+Al escribir el validador de RUT en TS y testearlo, un RUT que el EDA
+había marcado como "DV válido" me daba inválido. Investigando, el bug
+estaba en el script Python del EDA, no en el TS: al reiniciar el
+multiplicador del módulo 11 después del 7, Python reiniciaba a 3
+(m=3 if m==7) cuando el algoritmo estándar reinicia a 2.
+
+Lo confirmé con el RUT de referencia 11.111.111-1 (válido oficial):
+el TS da DV=1 (correcto), el Python daba K (incorrecto). O sea: el
+TS es el bueno.
+
+Consecuencia: el "9% de RUT válidos (14/164)" que reporté en el EDA
+estaba MAL. Con el algoritmo correcto son 19/164 (~12%). No cambia la
+decisión (igual la enorme mayoría es inválida, así que no bloqueo por
+DV), pero corregí el número en EDA_findings.md. Lección: hasta el
+tooling de exploración hay que testearlo; me salvó tener tests.
+
+
 --- Estado actual ---
 
-Cerrado: entendimiento del problema + EDA + verificación de
-integridad de archivos + catálogo de errores + marco de tratamiento
-(contextos A/B) + decisiones de tratamiento por error.
+Cerrado: entendimiento del problema + EDA (con corrección del RUT) +
+verificación de integridad + catálogo de errores + marco de
+tratamiento (A/B) + decisiones + scaffold + modelo Prisma +
+normalización en TS con tests (62 verdes).
 Cerrado además: TODAS las decisiones de criterio de tratamiento
 (incluida la frontera de "nombre válido").
 Siguiente: diseño del modelo de datos (Prisma, con flags de calidad)

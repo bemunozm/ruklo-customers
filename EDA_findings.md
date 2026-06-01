@@ -46,7 +46,10 @@ El `dni` falta en ~40% de los registros → no puede ser un campo obligatorio ni
 
 ### dni (RUT chileno)
 - 164 no vacíos, 107 vacíos. Formato uniforme `DDDDDDDD-D` o `DDDDDDDD-K`.
-- **Dígito verificador: solo 14 de 164 válidos (~9%)**. El 91% tiene DV incorrecto.
+- **Dígito verificador: solo 19 de 164 válidos (~12%)**. El ~88% tiene DV incorrecto.
+  > Corrección: una versión previa de este EDA reportó 14/9% por un bug en el script Python
+  > (reinicio del multiplicador módulo 11 a 3 en vez de 2). El número correcto, verificado
+  > contra el RUT de referencia 11.111.111-1, es 19/164. No altera la decisión de diseño.
 - Conclusión: los RUT son **sintéticos/secuenciales** (18234567, 17345678…) con DV aleatorio. Validar DV estrictamente rechazaría casi todo → decisión de criterio importante.
 
 ## 4. Identidad y duplicados (el hallazgo central)
