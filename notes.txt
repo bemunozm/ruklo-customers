@@ -1,14 +1,11 @@
 ================================================================
-notes.txt — Prueba técnica Ruklo / Servicio de clientes
+Prueba técnica Ruklo
 Autor: Benjamín Muñoz
-Formato: cuaderno cronológico. Está desordenado a propósito. Voy
-escribiendo a medida que avanzo: qué hice, qué decidí, dónde dudé,
-qué descarté, qué no esperaba.
 ================================================================
 
 
 ================================================================
-DÍA 1 — 2026-06-01
+Analisis
 ================================================================
 
 --- Primer minuto: leer el enunciado y fijar el foco ---
@@ -84,10 +81,10 @@ viene 100% de la data real.
 CSV: 271 filas de datos + cabecera. Columnas: name, email, phone,
 dni.
 
-1) ENCODING. Primer susto: en la consola veía "Mu�oz", parecía
+1) ENCODING. Primer susto: en la consola veía "Mu oz", parecía
    data corrupta. Lo verifiqué a nivel de bytes y NO lo está: el
    archivo es UTF-8 válido ("Muñoz" = U+00F1 bien codificado). El
-   "�" era artefacto de render de la consola de Windows (cp1252),
+   " " era artefacto de render de la consola de Windows (cp1252),
    no del archivo. Lección: no diagnosticar encoding por lo que
    "se ve" en una terminal; mirar los bytes.
 
@@ -113,7 +110,8 @@ dni.
         andrea vega | +56912354001 | (sin dni)
    - Esto confirma que el email normalizado (trim + minúsculas) es
      la clave de identidad natural, y el teléfono normalizado lo
-     refuerza.
+     refuerza. El dni o rut debería ser el identificador único pero
+     nos damos cuenta de que muchos de esos son erróneos.
 
 4) CALIDAD POR CAMPO.
    - name: casing inconsistente (mayúsculas/minúsculas), variantes
@@ -143,7 +141,7 @@ dni.
      @empresa.test).
    - filas 246-248: emails placeholder (a@a.a, x@x, ____).
 
-(El detalle completo del EDA lo dejé también en EDA_findings.md.)
+(El detalle completo del EDA lo dejé también en EDA_findings.md)
 
 
 --- Decisiones de criterio (PRELIMINARES — todavía en discusión) ---
@@ -154,7 +152,10 @@ ahora me inclino por:
 - RUT: validar FORMATO, no el dígito verificador. Razón: es data de
   producción imperfecta y validar DV rechazaría el 91%. Guardaría
   un flag (rut válido sí/no) sin bloquear la creación. Así no pierdo
-  registros pero no miento sobre la calidad del dato.
+  registros pero no miento sobre la calidad del dato. (como sugerencia
+  se deben agregar validación del rut chileno y su digito verificador
+  para que los futuros clientes ingresen si o si un rut valido a menos
+  que sea un campo opcional)
 - Identidad/dedup: en el endpoint de crear, hacer UPSERT + merge por
   email normalizado (con teléfono como respaldo) en vez de insertar
   ciego. Si el email ya existe, completo los campos que faltaban
@@ -192,11 +193,10 @@ Lo que SÍ conservo de ese ejercicio es el aprendizaje sobre la data
 
 --- Entender los errores como data de PRODUCCIÓN: marco de tratamiento ---
 
-Como el CSV es data de producción (no un dataset de juguete), antes
-de decidir armé un catálogo exhaustivo de TODOS los tipos de error
-por campo, con frecuencia y ejemplos. La idea: no parchar caso a
-caso, sino entender los patrones para construir una solución que los
-prevenga y normalice de raíz.
+Como el CSV es data de producción, antes de decidir armé un catálogo
+exhaustivo de TODOS los tipos de error por campo, con frecuencia y ejemplos.
+La idea: no parchar caso a caso, sino entender los patrones para construir una
+solución que los prevenga y normalice de raíz.
 
 Decisión de método que considero importante: hay que separar DOS
 CONTEXTOS de tratamiento, porque la decisión correcta cambia según
@@ -224,7 +224,7 @@ El vocabulario de tratamiento que estoy usando para cada error:
   - Validar->Rechazar : en API, devolver error y no crear.
   - Validar->Marcar   : aceptar pero guardar flag de calidad.
   - Anular campo      : poner el campo en null pero conservar el
-                  registro (cuando el valor es irrecuperable).
+  registro (cuando el valor es irrecuperable).
 
 (El catálogo completo de errores por campo, con conteos, está en el
 historial del EDA; las tablas de tratamiento las fui cerrando campo
@@ -319,7 +319,7 @@ consciente, no descuido.
 
 
 ================================================================
-DÍA 1 (cont.) — Implementación
+Implementación
 ================================================================
 
 --- Decisiones de stack/versiones (justificación) ---
@@ -440,7 +440,7 @@ Herramientas y librerías (qué y por qué):
 - tsx: ejecutar el seed en TS sin paso de build.
 - ESLint 9 (flat config) + Prettier: calidad y formato consistentes.
 - Editor: VS Code. Inspección de la BD: Prisma + consultas node
-  puntuales (no usé GUI; con 229 filas no hacía falta).
+  puntuales.
 - Herramientas de EDA (no son entregable): Python 3 + pandas para
   explorar el CSV, pdfplumber/pypdf para leer el enunciado y verificar
   integridad del PDF. Toda la lógica de la solución está en TS.
@@ -460,5 +460,7 @@ Uso de IA (honesto):
 - Un ejemplo concreto de que reviso y no acepto a ciegas: testeando el
   validador de RUT detecté un bug en el script de EDA (Python) que la
   propia IA había escrito, y eso obligó a corregir un número del EDA.
-- También me adelanté una vez (un prototipo de normalización en Python)
-  y decidí descartarlo para rehacerlo ordenado y en el stack correcto.
+- Es importante saber utilizar las nuevas herramientas que nos entrega
+  la inteligencia artificial para mejorar la productividad. Siempre que
+  se tenga un buen harness, estructura y reglas definidas se llega a buenos
+  resultados supervisados.
